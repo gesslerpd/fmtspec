@@ -14,7 +14,7 @@ from fmtspec import (
     format_tree,
     sizeof,
 )
-from fmtspec.types import Bitfield, Bitfields, u16
+from fmtspec.types import Bitfield, Bitfields, Enum, u16
 
 
 def test_bitfield_basic():
@@ -466,7 +466,7 @@ def test_bitfield_direct_aligned():
 
 
 def test_bitfield_direct_with_enum():
-    bf = Bitfield(bits=4, enum=Permissions)
+    bf = Enum(Permissions, fmt=Bitfield(bits=4))
 
     assert bf.size == sizeof(bf) == 1
 
@@ -488,7 +488,7 @@ def test_bitfield_direct_with_enum():
 def test_bitfields_field_enum_roundtrip():
     bf = Bitfields(
         {
-            "perm": Bitfield(bits=3, enum=Permissions),
+            "perm": Enum(Permissions, fmt=Bitfield(bits=3)),
             "other": Bitfield(bits=5),
         },
         size=1,
@@ -502,6 +502,19 @@ def test_bitfields_field_enum_roundtrip():
     result = decode(data, bf)
     assert result == obj
     assert result["perm"].name == "WRITE"
+
+
+def test_enum_wrapped_bitfield_auto_grouping():
+    fmt = {
+        "permission": Enum(Permissions, fmt=Bitfield(bits=3)),
+        "other": Bitfield(bits=5),
+    }
+    value = {"permission": Permissions.WRITE, "other": 0b10101}
+
+    data = encode(value, fmt)
+
+    assert data == b"\xaa"
+    assert decode(data, fmt) == value
 
 
 def test_bitfields_encode_inspect_tree():
@@ -574,13 +587,13 @@ def test_mapping_bitfields_format_tree_groups_members():
 @dataclass
 class StructEnum:
     first: Annotated[int, u16]
-    other_flag: Annotated[int, Bitfield(bits=3, offset=4, enum=Integers)]
+    other_flag: Annotated[int, Enum(Integers, fmt=Bitfield(bits=3, offset=4))]
 
 
 def test_bitfield_dataclass_with_enum():
     fmt = {
         "first": u16,
-        "other_flag": Bitfield(bits=3, offset=4, enum=Integers),
+        "other_flag": Enum(Integers, fmt=Bitfield(bits=3, offset=4)),
     }
     obj = StructEnum(first=0x1234, other_flag=Integers.ONE)
     data = encode(obj, fmt)

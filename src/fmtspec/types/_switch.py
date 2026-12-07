@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass, field
-from io import BytesIO
 from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar
 
 import msgspec
@@ -75,12 +74,9 @@ class Switch:
         encode_stream(stream, value, fmt, context=context)
 
     def decode(self, stream: BinaryIO, *, context: Context) -> Any:
-        inner_data = stream.read()
         key_value = self.key.resolve(context)
         fmt = self._get_fmt(key_value)
-
-        inner_stream = BytesIO(inner_data)
-        return decode_stream(inner_stream, fmt, context=context)
+        return decode_stream(stream, fmt, context=context)
 
 
 @dataclass(frozen=True, slots=True)

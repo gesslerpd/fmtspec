@@ -43,7 +43,7 @@ class Opcode(IntEnum):
 
 FRAME_HEADER_FLAGS_FMT = types.Bitfields(
     {
-        "opcode": types.Bitfield(bits=4, offset=0, enum=Opcode),
+        "opcode": types.Enum(Opcode, fmt=types.Bitfield(bits=4, offset=0)),
         "finished": types.Bitfield(bits=1, offset=7),
     }
 )

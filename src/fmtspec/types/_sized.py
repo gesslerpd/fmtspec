@@ -37,35 +37,34 @@ class Sized:
     _: KW_ONLY
     align: int | None = None
     fill: bytes = b"\x00"
-    # FUTURE: if real formats need length fields expressed in non-byte units,
-    # add explicit length encode/decode converters here rather than reviving a
-    # broad `factor` knob. `types.Converter` may help adapt the length field,
-    # but it is not a direct replacement for Sized's framing logic.
     inline: bool = False
     size: int | EllipsisType = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if isinstance(self.length, int) and self.align:
+        if self.align is not None and (
+            not isinstance(self.align, int) or isinstance(self.align, bool) or self.align <= 0
+        ):
+            raise ValueError("align must be a positive integer")
+        if isinstance(self.length, int) and self.align is not None:
             raise ValueError("align is not allowed with fixed int length")
+        if not isinstance(self.fill, bytes) or not self.fill:
+            raise ValueError("fill must be non-empty bytes")
         if self.inline and not isinstance(self.fmt, Mapping):
             raise ValueError("inline=True requires fmt to be a Mapping")
 
         object.__setattr__(self, "size", self.length if isinstance(self.length, int) else ...)
 
     def _pad_len(self, length: int) -> int:
-        if not self.align:
+        if self.align is None:
             return 0
         return (self.align - (length % self.align)) % self.align
 
+    def _padding(self, pad_len: int) -> bytes:
+        repeats = (pad_len + len(self.fill) - 1) // len(self.fill)
+        return (self.fill * repeats)[:pad_len]
+
     def _check_padding(self, padding: bytes | bytearray, pad_len: int) -> None:
-        if len(padding) != pad_len:
-            raise ValueError("Invalid or missing padding bytes after sized field")
-        if not self.fill:
-            if padding:
-                raise ValueError("Unexpected padding bytes present")
-            return
-        unit = len(self.fill)
-        if pad_len % unit != 0 or padding != self.fill * (pad_len // unit):
+        if len(padding) != pad_len or padding != self._padding(pad_len):
             raise ValueError("Invalid or missing padding bytes after sized field")
 
     def encode(self, stream: BinaryIO, value: Any, *, context: Context) -> None:
@@ -80,65 +79,53 @@ class Sized:
                 raise ValueError(
                     f"Encoded length {length} does not match expected length {expected} from key {self.length!r}"
                 )
-            write_all(stream, encoded)
-            pad = self._pad_len(length)
-            if pad:
-                write_all(stream, self.fill * pad)
-            return
+        elif isinstance(self.length, int):
+            if length > self.length:
+                raise ValueError(f"Encoded length {length} exceeds fixed size {self.length}")
+        else:
+            start = stream.tell()
+            self.length.encode(stream, length, context=context)
+            context.inspect_leaf(
+                stream,
+                "--size--",
+                self.length,
+                length,
+                start,
+                prepend=True,
+            )
 
-        if isinstance(self.length, int):
-            fixed = self.length
-            if length > fixed:
-                raise ValueError(f"Encoded length {length} exceeds fixed size {fixed}")
-            write_all(stream, encoded)
-            pad = fixed - length
-            if pad:
-                write_all(stream, self.fill * pad)
-            return
-
-        # length is a format/type: write length first, then data
-        start = stream.tell()
-        self.length.encode(stream, length, context=context)
-        context.inspect_leaf(
-            stream,
-            "--size--",
-            self.length,
-            length,
-            start,
-            prepend=True,
-        )
         write_all(stream, encoded)
-        pad = self._pad_len(length)
+        pad = self.length - length if isinstance(self.length, int) else self._pad_len(length)
         if pad:
-            write_all(stream, self.fill * pad)
+            write_all(stream, self._padding(pad))
 
     def decode(self, stream: BinaryIO, *, context: Context) -> Any:
         if isinstance(self.length, Ref):
             length = self.length.resolve(context)
             data = read_exactly(stream, length)
             pad_len = self._pad_len(length)
-            if pad_len:
-                padding = read_exactly(stream, pad_len)
-                self._check_padding(padding, pad_len)
-            return decode_stream(BytesIO(data), self.fmt, context=context)
-
-        if isinstance(self.length, int):
+        elif isinstance(self.length, int):
             length = self.length
             data = read_exactly(stream, length)
-            inner_stream = BytesIO(data)
-            inner = decode_stream(inner_stream, self.fmt, context=context)
-            remaining = inner_stream.read()
-            if remaining:
-                self._check_padding(remaining, len(remaining))
-            return inner
+            pad_len = 0
+        else:
+            start = stream.tell()
+            length = self.length.decode(stream, context=context)
+            context.inspect_leaf(stream, "--size--", self.length, length, start)
+            data = read_exactly(stream, length)
+            pad_len = self._pad_len(length)
 
-        # length is a format: decode it from stream, then read that many bytes
-        start = stream.tell()
-        length = self.length.decode(stream, context=context)
-        context.inspect_leaf(stream, "--size--", self.length, length, start)
-        data = read_exactly(stream, length)
-        pad_len = self._pad_len(length)
         if pad_len:
-            padding = read_exactly(stream, pad_len)
-            self._check_padding(padding, pad_len)
-        return decode_stream(BytesIO(data), self.fmt, context=context)
+            self._check_padding(read_exactly(stream, pad_len), pad_len)
+
+        inner_stream = BytesIO(data)
+        value = decode_stream(inner_stream, self.fmt, context=context)
+        remaining = inner_stream.read()
+        if remaining:
+            if isinstance(self.length, int):
+                self._check_padding(remaining, len(remaining))
+            elif isinstance(self.length, Ref) or self.align is None:
+                raise ValueError(f"Inner format left {len(remaining)} unused bytes")
+            else:
+                self._check_padding(remaining, self._pad_len(len(data) - len(remaining)))
+        return value

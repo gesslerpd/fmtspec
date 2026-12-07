@@ -6,14 +6,13 @@ The goal is to help you choose the right building block, not just list names. St
 
 ## Primitive Values
 
-### `Int(byteorder, signed, size, enum=None)`
+### `Int(byteorder, signed, size)`
 
 General fixed-width integer type.
 
 - `byteorder` is `"big"` or `"little"`
 - `signed` controls signed or unsigned interpretation
 - `size` is `1`, `2`, `4`, `8`, or `16` bytes
-- `enum` may be an `IntEnum` or `IntFlag` subclass for automatic enum conversion on decode
 
 Aliases:
 
@@ -27,6 +26,43 @@ from fmtspec import decode, encode, types
 assert encode(0x1234, types.u16) == b"\x12\x34"
 assert decode(b"\x34\x12", types.u16le) == 0x1234
 ```
+
+### `Enum(enum, fmt, strict=False)`
+
+Encode and decode enum members using an integer (`Int`) or string (`Str`)
+format. Encoding also accepts a valid underlying value. By default, unknown
+underlying values pass through as integers or strings. Set `strict=True` to
+raise the normal fmtspec encode/decode errors for unknown values. `IntFlag`
+values remain valid even when they contain unnamed bits. The wrapper retains
+the underlying format's size, so it composes with `sizeof`, arrays, and other
+formats.
+
+```python
+from enum import IntEnum
+from typing import Annotated
+
+import msgspec
+
+from fmtspec import decode, encode, types
+
+
+class FixKind(IntEnum):
+    NONE = 0
+    GPS = 1
+
+
+fix_fmt = types.Enum(FixKind, fmt=types.u8)
+assert decode(encode(FixKind.GPS, fix_fmt), fix_fmt) is FixKind.GPS
+
+
+class Report(msgspec.Struct):
+    fix: Annotated[FixKind, types.u8]  # wire format inferred by derive_fmt
+```
+
+For plain `enum.Enum` classes whose values are integers or strings, use
+`Enum(enum, fmt)` for direct enum conversion, or annotate the field with
+the corresponding `Int` or `Str` format and let `decode(..., type=...)` use
+msgspec's native enum conversion.
 
 ### `Float(byteorder, size)`
 
@@ -57,6 +93,44 @@ Aliases: `str_`, `str_utf8`, `str_ascii`
 
 In practice, greedy `Bytes()` and `Str()` are usually wrapped in `Sized(...)`, `TakeUntil(...)`, or an enclosing structure that already provides a boundary.
 
+### `Converter(fmt, decode_fn=None, encode_fn=None)`
+
+Wrap an inner format with Python-value conversions. `decode_fn` transforms the
+decoded wire value, while `encode_fn` transforms a Python value before it is
+encoded. This can scale numeric fields or construct unit-aware values without
+changing the wire representation.
+
+```python
+from fmtspec import decode, encode, types
+
+celsius = types.Converter(
+    types.i16le,
+    decode_fn=lambda raw: raw / 100,
+    encode_fn=lambda value: round(value * 100),
+)
+
+assert decode(encode(21.5, celsius), celsius) == 21.5
+```
+
+### `scale(fmt, factor, *, int_fn=None)`
+
+Convert between a numeric wire value and a scaled Python value. Decoding
+multiplies by `factor`; encoding applies the inverse. The factor must be a
+positive finite integer or float.
+
+- By default, integer wire formats round the inverse-scaled value to the
+  nearest integer; floating-point wire formats preserve the fractional value.
+- Pass `round`, `floor`, or another integer conversion as `int_fn` to choose
+  integer quantization explicitly.
+
+For example, the default rounding quantizes degree values to the nearest `i32`:
+
+```python
+from fmtspec import types
+
+degrees = types.scale(types.i32le, 180 / 2**31)
+```
+
 ### `Literal(value, *, strict=True)`
 
 Fixed byte sequence.
@@ -73,7 +147,7 @@ Alias: `null`
 
 ## Boundaries and Repetition
 
-### `Sized(length, fmt, align=None, fill=b"\x00", factor=1)`
+### `Sized(length, fmt, align=None, fill=b"\x00")`
 
 Wrap another format whose byte length is determined at runtime.
 
@@ -85,9 +159,8 @@ Wrap another format whose byte length is determined at runtime.
 
 Other parameters:
 
-- `align` pads the payload out to a byte boundary after the content
-- `fill` controls the padding bytes
-- `factor` converts between stored length units and raw byte count
+- `align` pads the payload to a multiple of that many bytes after the content
+- `fill` is a non-empty byte pattern repeated and truncated to the padding length
 
 This is the standard tool for length-prefixed payloads, fixed-width payload slots, and padded protocol bodies.
 
@@ -197,8 +270,8 @@ Use this when an earlier field determines the layout of the current field.
 from fmtspec import decode, encode, types
 
 fmt = {
-	"kind": types.u8,
-	"body": types.Switch(types.Ref("kind"), {1: types.u16}, default=types.bytes_),
+    "kind": types.u8,
+    "body": types.Switch(types.Ref("kind"), {1: types.u16}, default=types.bytes_),
 }
 
 assert decode(encode({"kind": 1, "body": 5}, fmt), fmt)["body"] == 5
@@ -218,16 +291,17 @@ from fmtspec import decode, encode, types
 # SNI extension: array of {name_type: u8, host_name: length-prefixed bytes}
 sni_fmt = types.Sized(
     length=types.u16,
-    fmt=types.array({
-        "name_type": types.u8,
-        "host_name": types.Sized(length=types.u16, fmt=types.Bytes()),
-    })
+    fmt=types.array(
+        {
+            "name_type": types.u8,
+            "host_name": types.Sized(length=types.u16, fmt=types.Bytes()),
+        }
+    ),
 )
 
 # ALPN extension: array of {protocol_name: length-prefixed bytes}
 alpn_fmt = types.Sized(
-    length=types.u16,
-    fmt=types.array(types.Sized(length=types.u8, fmt=types.Bytes()))
+    length=types.u16, fmt=types.array(types.Sized(length=types.u8, fmt=types.Bytes()))
 )
 
 EXT_SNI = 0x0000
@@ -296,27 +370,50 @@ node_fmt = None
 node_ref = types.Lazy(lambda: node_fmt)
 
 node_fmt = {
-	"value": types.u8,
-	"children": types.Sized(length=types.u8, fmt=types.array(node_ref)),
+    "value": types.u8,
+    "children": types.Sized(length=types.u8, fmt=types.array(node_ref)),
 }
 ```
 
 ## Bit Packing
 
-### `Bitfield(bits, offset=0, align=None, enum=None)`
+### `Bitfield(bits, offset=0, align=None)`
 
 Describe one packed bit range inside a larger integer value.
 
 - `bits` must be positive
 - `offset` counts from the least-significant bit
 - `align` can force the bitfield or auto-placement group into a `1`, `2`, `4`, or `8` byte bucket
-- `enum` may be an `IntEnum` or `IntFlag` subclass
 
-When `bits == 1`, decoding returns `bool` unless `enum` is supplied.
+Wrap a bitfield in `Enum` to encode and decode enum values:
+
+```python
+from enum import IntEnum
+
+from fmtspec import types
+
+
+class Permission(IntEnum):
+    NONE = 0
+    READ = 1
+    WRITE = 2
+
+
+flags = types.Bitfields(
+    {
+        "permission": types.Enum(Permission, fmt=types.Bitfield(bits=3)),
+        "enabled": types.Bitfield(bits=1),
+    },
+    size=1,
+)
+```
+
+When `bits == 1`, an unwrapped bitfield decodes to `bool`.
 
 ### `Bitfields(fields, size=None)`
 
-Pack multiple named `Bitfield(...)` definitions into one integer-backed value.
+Pack multiple named bitfield definitions into one integer-backed value. Entries may
+be plain `Bitfield(...)` definitions or `Enum(...)` wrappers around a bitfield.
 
 - `size` may be omitted to infer the smallest supported container width
 - the result encodes and decodes dictionaries keyed by field name
@@ -325,11 +422,11 @@ Pack multiple named `Bitfield(...)` definitions into one integer-backed value.
 from fmtspec import decode, encode, types
 
 flags = types.Bitfields(
-	size=1,
-	fields={
-		"opcode": types.Bitfield(bits=4),
-		"fin": types.Bitfield(bits=1, offset=7),
-	},
+    size=1,
+    fields={
+        "opcode": types.Bitfield(bits=4),
+        "fin": types.Bitfield(bits=1, offset=7),
+    },
 )
 
 decoded = decode(encode({"opcode": 2, "fin": True}, flags), flags)

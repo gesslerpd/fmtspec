@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from ..stream import decode_stream, encode_stream
+from ._float import Float
 from ._ref import Ref
 
 if TYPE_CHECKING:
@@ -15,24 +17,38 @@ if TYPE_CHECKING:
 type ConverterFn = Callable[[Any], Any]
 
 
-def scale(fmt: Format | Ref, factor: int) -> Converter:
-    """Create a converter that scales values by a fixed integer factor.
+def scale(
+    fmt: Format | Ref,
+    factor: int | float,
+    *,
+    int_fn: Callable[[float], int] | None = None,
+) -> Converter:
+    """Create a converter that scales values by a positive factor.
 
     Decoding multiplies the inner value by ``factor``.
-    Encoding performs the inverse operation.
+    Encoding applies ``int_fn`` when provided. Otherwise, floating-point
+    formats preserve fractional results and other formats round to the nearest
+    integer.
     """
-    if not isinstance(factor, int) or factor <= 0:
-        raise ValueError("scale factor must be a positive integer")
+    if (
+        not isinstance(factor, (int, float))
+        or factor <= 0
+        or (isinstance(factor, float) and not isfinite(factor))
+    ):
+        raise ValueError("scale factor must be a positive finite number")
+    if int_fn is not None and not callable(int_fn):
+        raise TypeError("int_fn must be callable or None")
 
     def _decode(raw: Any) -> Any:
         return raw * factor
 
     def _encode(obj: Any) -> Any:
-        # FUTURE: add `strict` mode?
-        # quotient, remainder = divmod(obj, factor)
-        # if remainder:
-        #     raise ValueError(f"Value {obj} is not divisible by scale factor {factor}")
-        return obj // factor
+        scaled = obj / factor
+        if int_fn is not None:
+            return int_fn(scaled)
+        if isinstance(fmt, Float):
+            return scaled
+        return round(scaled)
 
     return Converter(fmt, decode_fn=_decode, encode_fn=_encode)
 

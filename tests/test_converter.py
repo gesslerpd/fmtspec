@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 from io import BytesIO
+from math import ceil, floor
 
 import pytest
 
-from fmtspec import DecodeError, EncodeError, decode, decode_inspect, decode_stream, encode, types
-from fmtspec.types._converter import Converter, scale
+from fmtspec import (
+    DecodeError,
+    EncodeError,
+    decode,
+    decode_inspect,
+    decode_stream,
+    encode,
+    types,
+)
+from fmtspec.types import Converter, scale
 
 
 def test_transform_roundtrip() -> None:
@@ -107,18 +116,55 @@ def test_scale_converter_roundtrip() -> None:
     assert decode(b"\x03", fmt) == 12
 
 
-def test_scale_converter_requires_exact_division_on_encode() -> None:
+def test_scale_converter_rounds_integer_formats_by_default() -> None:
     fmt = scale(types.u8, 4)
 
-    assert encode(4, fmt) == b"\x01"
+    assert encode(6, fmt) == b"\x02"
+
+
+def test_scale_converter_accepts_explicit_integer_conversion() -> None:
+    fmt = scale(types.u8, 4, int_fn=floor)
+
+    assert encode(6, fmt) == b"\x01"
 
 
 def test_scale_converter_rejects_non_positive_factors() -> None:
-    with pytest.raises(ValueError, match="positive integer"):
+    with pytest.raises(ValueError, match="positive finite number"):
         scale(types.u8, 0)
 
-    with pytest.raises(ValueError, match="positive integer"):
+    with pytest.raises(ValueError, match="positive finite number"):
         scale(types.u8, -1)
+
+    with pytest.raises(ValueError, match="positive finite number"):
+        scale(types.u8, float("inf"))
+
+
+def test_scale_converter_supports_fractional_factor_with_round_function() -> None:
+    factor = 180 / 2**31
+    fmt = scale(types.i32le, factor, int_fn=round)
+
+    for raw in (1_000_000, -2_000_000):
+        value = raw * factor
+        encoded = encode(value, fmt)
+
+        assert encoded == encode(raw, types.i32le)
+        assert decode(encoded, fmt) == value
+
+
+def test_scale_converter_rounds_fractional_values_for_integer_wire_types() -> None:
+    fmt = scale(types.i32le, 0.1)
+
+    assert encode(1.29, fmt) == encode(13, types.i32le)
+
+
+def test_scale_converter_preserves_fractional_values_for_float_formats() -> None:
+    factor = 0.1
+    fmt = scale(types.f32le, factor)
+    value = 1.25
+
+    encoded = encode(value, fmt)
+
+    assert decode(encoded, fmt) == pytest.approx(value)
 
 
 def test_scale_converter_with_sized_length_field() -> None:
@@ -128,10 +174,43 @@ def test_scale_converter_with_sized_length_field() -> None:
     assert decode(b"\x02abcd", fmt) == b"abcd"
 
 
-def test_scale_converter_with_sized_length_field_requires_exact_division() -> None:
-    fmt = types.Sized(length=scale(types.u8, 2), fmt=types.Bytes())
+def test_converter_adapts_sized_length_units_and_padding() -> None:
+    length_fmt = Converter(
+        types.u8,
+        decode_fn=lambda units: units * 4,
+        encode_fn=lambda byte_length: ceil(byte_length / 4),
+    )
+    fmt = types.Sized(
+        length=length_fmt,
+        fmt=types.Bytes(size=3),
+        align=4,
+    )
+    value = b"abc"
 
-    assert encode(b"abc", fmt) == b"\x01abc"
+    encoded = encode(value, fmt)
+
+    assert encoded == b"\x01abc\x00"
+    assert decode(encoded, fmt) == value
+
+    with pytest.raises(DecodeError):
+        decode(encoded[:-1] + b"\xff", fmt)
+
+
+def test_scaled_sized_bytes_round_up_and_validate_padding() -> None:
+    fmt = types.Sized(
+        length=scale(types.u8, 2, int_fn=ceil),
+        fmt=types.Bytes(size=3),
+        align=2,
+    )
+    value = b"abc"
+
+    encoded = encode(value, fmt)
+
+    assert encoded == b"\x02abc\x00"
+    assert decode(encoded, fmt) == value
+
+    with pytest.raises(DecodeError):
+        decode(encoded[:-1] + b"\xff", fmt)
 
 
 @pytest.mark.parametrize("payload", [b"", b"ab", b"abcd", b"abcdef"])
@@ -143,16 +222,66 @@ def test_scale_converter_with_sized_length_field_roundtrips_even_lengths(payload
     assert decode(encoded, fmt) == payload
 
 
-def test_scale_converter_with_sized_length_field_in_mapping_roundtrips() -> None:
+@pytest.mark.parametrize("payload", [b"ab", b"abcd", b"abcdefgh"])
+def test_scale_converter_with_sized_greedy_bytes_in_mapping_roundtrips(
+    payload: bytes,
+) -> None:
     fmt = {
         "payload": types.Sized(length=scale(types.u8, 2), fmt=types.Bytes()),
         "tail": types.u8,
     }
-    obj = {"payload": b"abcd", "tail": 7}
+    obj = {"payload": payload, "tail": 7}
 
     encoded = encode(obj, fmt)
 
-    assert encoded == b"\x02abcd\x07"
+    assert encoded == bytes([len(payload) // 2]) + payload + b"\x07"
+    assert decode(encoded, fmt) == obj
+
+
+@pytest.mark.parametrize("payload", [b"a", b"abc", b"abcd"])
+def test_word_counted_greedy_bytes_roundtrip_odd_lengths(payload: bytes) -> None:
+    fmt = {
+        "payload": types.Sized(
+            length=scale(types.u8, 2, int_fn=ceil),
+            fmt={
+                "byte_length": types.u16,
+                "data": types.Sized(
+                    length=types.Ref("byte_length"),
+                    fmt=types.Bytes(),
+                ),
+            },
+            align=2,
+        ),
+        "tail": types.u8,
+    }
+    obj = {
+        "payload": {"byte_length": len(payload), "data": payload},
+        "tail": 7,
+    }
+
+    encoded = encode(obj, fmt)
+
+    block = len(payload).to_bytes(2, "big") + payload
+    word_count = ceil(len(block) / 2)
+    padding = b"\x00" * (len(block) % 2)
+    assert encoded == bytes([word_count]) + block + padding + b"\x07"
+    assert decode(encoded, fmt) == obj
+
+
+def test_scaled_sized_bytes_with_padding_preserves_following_field() -> None:
+    fmt = {
+        "payload": types.Sized(
+            length=scale(types.u8, 2, int_fn=ceil),
+            fmt=types.Bytes(size=3),
+            align=2,
+        ),
+        "tail": types.u8,
+    }
+    obj = {"payload": b"abc", "tail": 7}
+
+    encoded = encode(obj, fmt)
+
+    assert encoded == b"\x02abc\x00\x07"
     assert decode(encoded, fmt) == obj
 
 

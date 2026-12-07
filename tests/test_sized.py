@@ -5,6 +5,7 @@ from io import BytesIO
 import pytest
 
 from fmtspec import DecodeError, EncodeError, decode, decode_stream, encode, types
+from fmtspec.types import Converter
 
 
 def test_int_has_size() -> None:
@@ -110,6 +111,57 @@ def test_decode_with_inner_format() -> None:
     result = decode(data, fmt)
 
     assert result == {"size": 2, "body": {"a": 10, "b": 20}}
+
+
+def test_inline_sized_mapping_roundtrips() -> None:
+    fmt = {
+        "size": types.u8,
+        "version": types.Sized(
+            length=types.Ref("size"),
+            fmt={"version": types.u8, "flags": types.u8},
+            inline=True,
+        ),
+        "tail": types.u8,
+    }
+    obj = {"size": 2, "version": 1, "flags": 3, "tail": 4}
+
+    encoded = encode(obj, fmt)
+
+    assert encoded == b"\x02\x01\x03\x04"
+    assert decode(encoded, fmt) == obj
+
+
+def test_ref_length_rejects_unused_inner_bytes() -> None:
+    fmt = {
+        "size": types.u8,
+        "body": types.Sized(length=types.Ref("size"), fmt=types.Bytes(size=1)),
+    }
+
+    with pytest.raises(DecodeError, match="unused bytes"):
+        decode(b"\x02A?", fmt)
+
+
+def test_format_length_rejects_unused_inner_bytes() -> None:
+    fmt = types.Sized(length=types.u8, fmt=types.Bytes(size=1))
+
+    with pytest.raises(DecodeError, match="unused bytes"):
+        decode(b"\x02A?", fmt)
+
+
+def test_switch_inside_converter_and_sized_validates_padding() -> None:
+    fmt = {
+        "kind": types.u8,
+        "body": types.Sized(
+            length=types.u8,
+            fmt=Converter(types.Switch(types.Ref("kind"), {1: types.Bytes(size=3)})),
+            align=2,
+        ),
+    }
+    data = b"\x01\x04abc\x00"
+
+    assert decode(data, fmt) == {"kind": 1, "body": b"abc"}
+    with pytest.raises(DecodeError, match="padding"):
+        decode(data[:-1] + b"\xff", fmt)
 
 
 def test_encode_simple() -> None:
@@ -254,6 +306,32 @@ def test_sized_with_int_length_padding() -> None:
     # can't use align with fixed int length
     with pytest.raises(ValueError, match="align is not allowed with fixed int length"):
         types.Sized(length=5, fmt=types.Bytes(size=3), align=2)
+
+
+def test_fill_pattern_is_truncated_to_padding_length() -> None:
+    fmt = types.Sized(length=3, fmt=types.Bytes(size=1), fill=b"XY")
+
+    data = encode(b"A", fmt)
+
+    assert data == b"AXY"
+    assert decode(data, fmt) == b"A"
+
+    aligned_fmt = types.Sized(length=types.u8, fmt=types.Bytes(), align=4, fill=b"XY")
+    aligned_data = encode(b"A", aligned_fmt)
+
+    assert aligned_data == b"\x01AXYX"
+    assert decode(aligned_data, aligned_fmt) == b"A"
+
+
+def test_empty_fill_is_rejected() -> None:
+    with pytest.raises(ValueError, match="fill must be non-empty bytes"):
+        types.Sized(length=3, fmt=types.Bytes(size=1), fill=b"")
+
+
+@pytest.mark.parametrize("align", [0, -1, True])
+def test_align_must_be_a_positive_integer(align: int) -> None:
+    with pytest.raises(ValueError, match="align must be a positive integer"):
+        types.Sized(length=types.u8, fmt=types.Bytes(), align=align)
 
 
 def test_sized_with_ref_align_and_fill() -> None:

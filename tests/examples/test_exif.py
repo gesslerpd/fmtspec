@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from io import BytesIO
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar
 
 from fmtspec import (
     Context,
@@ -237,21 +237,6 @@ def _endian_formats(endian: str) -> dict[str, Any]:
     return LITTLE_ENDIAN_FORMATS if endian == "<" else BIG_ENDIAN_FORMATS
 
 
-def _int_fmt(
-    *,
-    endian: str,
-    size: Literal[1, 2, 4, 8, 16],
-    signed: bool = False,
-    enum: type[IntEnum] | None = None,
-) -> Any:
-    return types.Int(
-        byteorder="little" if endian == "<" else "big",
-        signed=signed,
-        size=size,
-        enum=enum,
-    )
-
-
 def _byte_value_fmt(typ: int, endian: str):
     scalar_formats = _endian_formats(endian)
     formats: dict[int, Any] = {
@@ -352,10 +337,11 @@ def _tiff_header_fmt(byte_order: bytes) -> dict[str, Any]:
 
 
 def _ifd_entry_fmt(endian: str) -> dict[str, Any]:
+    scalar_formats = _endian_formats(endian)
     return {
-        "tag": _int_fmt(endian=endian, size=2, enum=IfdTag),
-        "type": _int_fmt(endian=endian, size=2, enum=ExifType),
-        "count": _int_fmt(endian=endian, size=4),
+        "tag": types.Enum(IfdTag, fmt=scalar_formats["u16"]),
+        "type": types.Enum(ExifType, fmt=scalar_formats["u16"]),
+        "count": scalar_formats["u32"],
         "value": types.Bytes(4),
     }
 

@@ -2,6 +2,8 @@ from ._array import Array as Array
 from ._array import array as array
 from ._bitfield import Bitfields as Bitfields, Bitfield as Bitfield
 from ._bytes import Bytes as Bytes, bytes_ as bytes_
+from ._converter import Converter as Converter, scale as scale
+from ._enum import Enum as Enum
 from ._float import Float as Float
 from ._int import Int as Int
 

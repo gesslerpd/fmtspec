@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from enum import IntEnum, IntFlag
 from struct import Struct
 from typing import Any, BinaryIO, Literal
 
@@ -41,8 +40,6 @@ class Int:
     # can use `sys.byteorder` for native byte order
     byteorder: Literal["little", "big"]
     signed: bool
-    enum: type[IntEnum] | type[IntFlag] | None = None
-    # FUTURE: implement `strict` enum mode?
     _struct: Struct | _Struct = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -58,20 +55,12 @@ class Int:
 
     def encode(self, stream: BinaryIO, value: int, **_: Any) -> None:
         # FUTURE: use the pack_into method for efficiency?
-        # FUTURE: validate enum membership? or warn about it? strict mode?
-        # if self.enum and value not in self.enum:
-        #     value = self.enum(value)
         write_all(stream, self._struct.pack(value))
 
     def decode(self, stream: BinaryIO, **_: Any) -> int:
         raw = read_exactly(stream, self.size)
         # FUTURE: use the unpack_from method for efficiency?
-        value = self._struct.unpack(raw)[0]
-        if self.enum:
-            # 3.12 IntFlag __contains__ is falsey for unnamed values
-            if issubclass(self.enum, IntFlag) or value in self.enum:
-                value = self.enum(value)
-        return value
+        return self._struct.unpack(raw)[0]
 
 
 # big endian variants (shorthand names)

@@ -24,6 +24,16 @@ def test_decode_known_case() -> None:
     assert result == {"type": 1, "body": {"a": 10, "b": 20}}
 
 
+def test_fixed_switch_case_leaves_following_fields_to_decode() -> None:
+    fmt = {
+        "type": types.u8,
+        "body": types.Switch(key=types.Ref("type"), cases={1: types.Bytes(size=2)}),
+        "tail": types.u8,
+    }
+
+    assert decode(b"\x01AB\xff", fmt) == {"type": 1, "body": b"AB", "tail": 0xFF}
+
+
 def test_decode_unknown_case_returns_raw_bytes() -> None:
     """Switch should return raw bytes for unknown cases with no default."""
 

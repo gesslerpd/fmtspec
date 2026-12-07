@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from ._protocol import Format, Size
 
 
-def sizeof(fmt: Format) -> Size:
+def sizeof(fmt: Format | type) -> Size:
     """Calculate the total byte size of a format.
 
     Args:
@@ -19,6 +19,9 @@ def sizeof(fmt: Format) -> Size:
         The total fixed byte size, ellipsis if variable, or None if the format is greedy.
 
     """
+    if isinstance(fmt, type):
+        fmt = derive_fmt(fmt)
+
     if hasattr(fmt, "size") and getattr(fmt, "encode", None) and getattr(fmt, "decode", None):
         return fmt.size  # type: ignore[attr-defined]
 
@@ -89,25 +92,29 @@ def derive_fmt(cls: type) -> Format:
     return result
 
 
-def _group_bitfields(result: dict) -> dict:
-    """Group consecutive Bitfield entries in a format dict into Bitfields(inline=True)."""
-    from .types._bitfield import Bitfield, Bitfields  # noqa: PLC0415
+def _group_bitfields(result: dict[str, Format]) -> dict[str, Format]:
+    """Group consecutive bitfield entries into Bitfields(inline=True)."""
+    from .types._bitfield import (  # noqa: PLC0415
+        Bitfields,
+        _is_bitfield_format,
+        _unwrap_bitfield,
+    )
 
     items = list(result.items())
-    grouped: dict = {}
+    grouped: dict[str, Format] = {}
     i = 0
     while i < len(items):
         key, fmt = items[i]
-        if not isinstance(fmt, Bitfield):
+        if not _is_bitfield_format(fmt):
             grouped[key] = fmt
             i += 1
             continue
-        # start a group at this Bitfield; consume following Bitfields with align=None
+        # Consume following bitfields with align=None into this group.
         group = {key: fmt}
         i += 1
         while i < len(items):
             k, f = items[i]
-            if isinstance(f, Bitfield) and f.align is None:
+            if _is_bitfield_format(f) and _unwrap_bitfield(f).align is None:
                 group[k] = f
                 i += 1
             else:

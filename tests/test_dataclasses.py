@@ -128,11 +128,11 @@ def test_partial_fmt():
     assert obj.number == 42
 
 
-def test_strict_enum():
+def test_typed_enum_conversion():
     obj = StrictEnum(key="value", number=42)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=NumberEnum),
+        "number": types.Enum(NumberEnum, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x2a\x00\x00\x00"
@@ -143,7 +143,7 @@ def test_strict_enum():
     obj = StrictEnum(key="value", number=NumberEnum.EVERYTHING)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=NumberEnum),
+        "number": types.Enum(NumberEnum, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x2a\x00\x00\x00"
@@ -151,18 +151,16 @@ def test_strict_enum():
     assert result == obj
     assert result.number.name == "EVERYTHING"
 
-    # FUTURE: should this error? right now doesn't error until decoding
-    encode(StrictEnum(key="value", number=1), fmt)
-
-    with pytest.raises(TypeConversionError, match="Invalid enum value 1"):
-        decode(b"value\0\x01\x00\x00\x00", fmt, type=StrictEnum)
+    data = encode(StrictEnum(key="value", number=1), fmt)
+    with pytest.raises(TypeConversionError):
+        decode(data, fmt, type=StrictEnum)
 
 
-def test_strict_flag():
+def test_flag_typed_decode():
     obj = StrictFlag(key="value", number=Permission.READ | Permission.WRITE)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=Permission),
+        "number": types.Enum(Permission, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x03\x00\x00\x00"
@@ -175,7 +173,7 @@ def test_unstrict_enum():
     obj = StrictEnum(key="value", number=NumberEnum.EVERYTHING)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=NumberEnum),
+        "number": types.Enum(NumberEnum, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x2a\x00\x00\x00"
@@ -186,7 +184,7 @@ def test_unstrict_enum():
     obj = StrictFlag(key="value", number=0)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=NumberEnum),
+        "number": types.Enum(NumberEnum, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x00\x00\x00\x00"
@@ -197,7 +195,7 @@ def test_unstrict_enum():
     obj = StrictEnum(key="value", number=8)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=NumberEnum),
+        "number": types.Enum(NumberEnum, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x08\x00\x00\x00"
@@ -210,7 +208,7 @@ def test_unstrict_flag():
     obj = StrictFlag(key="value", number=Permission.READ | Permission.WRITE)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=Permission),
+        "number": types.Enum(Permission, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x03\x00\x00\x00"
@@ -221,7 +219,7 @@ def test_unstrict_flag():
     obj = StrictFlag(key="value", number=Permission(0))
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=Permission),
+        "number": types.Enum(Permission, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x00\x00\x00\x00"
@@ -232,7 +230,7 @@ def test_unstrict_flag():
     obj = StrictFlag(key="value", number=8)
     fmt = {
         "key": types.TakeUntil(types.Str(), b"\0"),
-        "number": types.Int(byteorder="little", signed=False, size=4, enum=Permission),
+        "number": types.Enum(Permission, fmt=types.u32le),
     }
     data = encode(obj, fmt)
     assert data == b"value\0\x08\x00\x00\x00"

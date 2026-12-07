@@ -586,8 +586,8 @@ def decode[T](data: Buffer, fmt: Format | None = None, *, type: type[T] | None =
             raise ValueError("Either fmt or type must be provided for decoding.")
         fmt = derive_fmt(type)
 
+    # FUTURE: infer bounds for a single greedy field when surrounding fields have fixed sizes.
     # if isinstance(fmt, Mapping):
-    #     # preprocess to detect greedy field and wrap in Sized with fixed length
     #     fmt = _preprocess_greedy_fmt(data, fmt)
     stream = BytesIO(data)
     result = decode_stream(stream, fmt=fmt, type=type)
@@ -608,6 +608,7 @@ def decode[T](data: Buffer, fmt: Format | None = None, *, type: type[T] | None =
     return result
 
 
+# FUTURE: Re-enable from decode() when the supported greedy-field cases are defined.
 def _preprocess_greedy_fmt(data, fmt):
     greedy_fmt_key = None
     pre_size = 0

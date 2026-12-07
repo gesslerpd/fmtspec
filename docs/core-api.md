@@ -39,11 +39,11 @@ from typing import Annotated
 
 from fmtspec import ExcessDecodeError, decode, types
 
+
 @dataclass(frozen=True, slots=True)
 class Record:
     name: Annotated[str, types.TakeUntil(types.str_utf8, b"\0")]
     count: Annotated[int, types.u32le]
-
 
 
 record = decode(b"widget\0\x03\x00\x00\x00", type=Record)
@@ -112,17 +112,31 @@ Key rules:
 ### `sizeof(fmt) -> Size`
 
 Return the static size of a format when fmtspec can determine it.
+`fmt` may also be an annotated dataclass or `msgspec.Struct` class, in which
+case fmtspec derives its format first.
 
 - returns an `int` for fixed-size formats
 - returns `...` for dynamically sized formats
 - returns `None` for greedy formats that consume the remaining stream
 
 ```python
+from dataclasses import dataclass
+from typing import Annotated
+
 from fmtspec import sizeof, types
 
 assert sizeof(types.u32) == 4
 assert sizeof(types.Sized(length=types.u8, fmt=types.Bytes())) is ...
 assert sizeof(types.Bytes()) is None
+
+
+@dataclass
+class Header:
+    version: Annotated[int, types.u8]
+    length: Annotated[int, types.u16]
+
+
+assert sizeof(Header) == 3
 ```
 
 ## Inspection
