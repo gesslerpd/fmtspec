@@ -45,6 +45,8 @@ class Pointer:
     offset_key: str | int = "offset"
     value_key: str | int = "value"
     validate_target: Callable[[int], None] | None = None
+
+    # post-init public
     size: int | EllipsisType = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:

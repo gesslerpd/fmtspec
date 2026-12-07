@@ -22,7 +22,7 @@ class Sized:
 
     `length` may be:
     - an `int`: fixed-size (pad to that size with `fill`)
-    - a `Ref`: read sibling value from `context` (no length header written)
+    - a `Ref`: read a sibling value from `context` (no length header written)
     - a format/type: encode/decode the length using that format
 
     Example:
@@ -32,12 +32,16 @@ class Sized:
         b'abc'
     """
 
+    # FUTURE: Consider a Sized-local factor for Ref lengths to preserve the
+    # wire-unit count in the Python model; encode and decode must agree.
     length: int | Type | Ref
     fmt: Format
     _: KW_ONLY
     align: int | None = None
     fill: bytes = b"\x00"
     inline: bool = False
+
+    # post-init public
     size: int | EllipsisType = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:

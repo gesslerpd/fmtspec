@@ -43,6 +43,8 @@ class Bitfield:
     # zero means auto-assign
     offset: int = 0
     align: Literal[1, 2, 4, 8] | None = None
+
+    # post-init public
     # aka max value
     mask: int = field(init=False, repr=False, compare=False)
     # computed minimal size in bytes for this single bitfield when used alone
@@ -94,6 +96,8 @@ class Bitfields:
     _: KW_ONLY
     size: Literal[1, 2, 4, 8] | None = None
     inline: bool = False
+
+    # post-init variables
     _int_type: Int = field(init=False, repr=False, compare=False)
     _offsets: dict[str, int] = field(init=False, repr=False, compare=False)
 

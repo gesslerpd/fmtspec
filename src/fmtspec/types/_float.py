@@ -18,6 +18,8 @@ class Float:
     # can use `sys.byteorder` for native byte order
     byteorder: Literal["little", "big"]
     size: Literal[4, 8]
+
+    # post-init variables
     _struct: struct.Struct = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:

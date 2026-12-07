@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum as PyEnum
 from enum import EnumType
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
@@ -30,6 +30,9 @@ class Enum[T: Int | Str | Bitfield]:
     _: KW_ONLY
     strict: bool = False
 
+    # post-init public
+    size: int | None = field(init=False, repr=False, compare=False)
+
     def __post_init__(self) -> None:
         if not isinstance(self.enum, EnumType):
             raise TypeError("enum must be an Enum class")
@@ -52,9 +55,7 @@ class Enum[T: Int | Str | Bitfield]:
         elif any(not isinstance(member.value, str) for member in members):
             raise TypeError("Enum members must have string values for this format")
 
-    @property
-    def size(self) -> int | None:
-        return self.fmt.size
+        object.__setattr__(self, "size", self.fmt.size)
 
     def _encode_value(self, value: object) -> object:
         try:

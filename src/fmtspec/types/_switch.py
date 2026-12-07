@@ -45,6 +45,16 @@ class Switch:
     field in the current parent object determines how the current field should
     be encoded or decoded.
 
+    ``Ref`` supplies the sibling's selector value; ``Switch`` maps that value
+    to a format. Keeping the mapping explicit makes the selected wire layout
+    clear for both encoding and decoding.
+
+    The key must be a ``Ref`` because ``Switch`` dispatches on a selector
+    supplied by the parent value; it does not read or write an inline tag.
+    A format key could read a tag during decoding, but on encoding the branch
+    value alone may not identify which tag to write. Inline tags need a
+    separate tagged-value contract, as provided by ``TaggedUnion``.
+
     Example:
         >>> from fmtspec import decode, encode, types
         >>> fmt = {

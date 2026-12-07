@@ -81,6 +81,49 @@ def test_decode_simple() -> None:
     assert stream.read(1) == b"\xff"  # Sized did not over-read
 
 
+def test_sized_scaled_field_converts_wire_units() -> None:
+    fmt = {
+        "byte_length": types.scale(types.u8, 2),
+        "data": types.Sized(length=types.Ref("byte_length"), fmt=types.Bytes()),
+    }
+    obj = {"byte_length": 4, "data": b"data"}
+
+    encoded = encode(obj, fmt)
+
+    assert encoded == b"\x02data"
+    assert decode(encoded, fmt) == obj
+
+
+# FUTURE: Consider a Sized-local factor to preserve the wire-unit count:
+# raw_count_fmt = {
+#     "word_count": types.u8,
+#     "data": types.Sized(
+#         length=types.Ref("word_count"),
+#         fmt=types.Bytes(),
+#         length_scale=2,
+#     ),
+# }
+#
+# def test_sized_local_factor_preserves_wire_units():
+#     obj = {"word_count": 2, "data": b"data"}
+#     encoded = encode(obj, raw_count_fmt)
+#
+#     assert encoded == b"\x02data"
+#     assert decode(encoded, raw_count_fmt) == obj
+#
+#     # The field-scaled API emits the same bytes but exposes byte_length=4.
+#     field_scaled_fmt = {
+#         "byte_length": types.scale(types.u8, 2),
+#         "data": types.Sized(
+#             length=types.Ref("byte_length"),
+#             fmt=types.Bytes(),
+#         ),
+#     }
+#     field_scaled_obj = {"byte_length": 4, "data": b"data"}
+#     assert encode(field_scaled_obj, field_scaled_fmt) == encoded
+#     assert decode(encoded, field_scaled_fmt) == field_scaled_obj
+
+
 def test_decode_nested() -> None:
     fmt = {
         "length": types.u16,

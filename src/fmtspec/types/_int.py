@@ -40,6 +40,8 @@ class Int:
     # can use `sys.byteorder` for native byte order
     byteorder: Literal["little", "big"]
     signed: bool
+
+    # post-init variables
     _struct: Struct | _Struct = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:

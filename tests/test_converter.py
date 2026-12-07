@@ -64,7 +64,10 @@ def test_transform_encode_errors_are_wrapped() -> None:
 
 
 def test_transform_decode_errors_are_wrapped() -> None:
-    fmt = Converter(types.u8, decode_fn=lambda _raw: (_ for _ in ()).throw(ValueError("boom")))
+    fmt = Converter(
+        types.u8,
+        decode_fn=lambda _raw: (_ for _ in ()).throw(ValueError("boom")),
+    )
 
     with pytest.raises(DecodeError) as exc_info:
         decode(b"\x05", fmt)
@@ -76,7 +79,7 @@ def test_converter_supports_ref_based_fmt_encode_and_decode() -> None:
     fmt = {
         "wide": types.u8,
         "value": Converter(
-            types.Ref("wide", cast=lambda wide: types.u16 if wide else types.u8),
+            types.Switch(types.Ref("wide"), {0: types.u8, 1: types.u16}),
         ),
     }
 
@@ -116,14 +119,47 @@ def test_scale_converter_roundtrip() -> None:
     assert decode(b"\x03", fmt) == 12
 
 
+@pytest.mark.parametrize(
+    ("wire_fmt", "value"),
+    [(types.u8, 42), (types.f32le, 1.25)],
+)
+def test_scale_factor_one_is_identity(wire_fmt, value) -> None:
+    fmt = scale(wire_fmt, 1)
+
+    encoded = encode(value, fmt)
+
+    assert encoded == encode(value, wire_fmt)
+    assert decode(encoded, fmt) == value
+
+
 def test_scale_converter_rounds_integer_formats_by_default() -> None:
     fmt = scale(types.u8, 4)
 
     assert encode(6, fmt) == b"\x02"
 
 
+@pytest.mark.parametrize(
+    ("wide", "expected"),
+    [(0, b"\x00\x04"), (1, b"\x01\x00\x04")],
+)
+def test_scale_with_switch_to_integer_fmt_rounds_by_default(wide, expected) -> None:
+    fmt = {
+        "wide": types.u8,
+        "value": scale(
+            types.Switch(types.Ref("wide"), {0: types.u8, 1: types.u16}),
+            2,
+        ),
+    }
+    value = {"wide": wide, "value": 7}
+
+    encoded = encode(value, fmt)
+
+    assert encoded == expected
+    assert decode(encoded, fmt) == {"wide": wide, "value": 8}
+
+
 def test_scale_converter_accepts_explicit_integer_conversion() -> None:
-    fmt = scale(types.u8, 4, int_fn=floor)
+    fmt = scale(types.u8, 4, rounding=floor)
 
     assert encode(6, fmt) == b"\x01"
 
@@ -141,7 +177,7 @@ def test_scale_converter_rejects_non_positive_factors() -> None:
 
 def test_scale_converter_supports_fractional_factor_with_round_function() -> None:
     factor = 180 / 2**31
-    fmt = scale(types.i32le, factor, int_fn=round)
+    fmt = scale(types.i32le, factor, rounding=round)
 
     for raw in (1_000_000, -2_000_000):
         value = raw * factor
@@ -198,7 +234,7 @@ def test_converter_adapts_sized_length_units_and_padding() -> None:
 
 def test_scaled_sized_bytes_round_up_and_validate_padding() -> None:
     fmt = types.Sized(
-        length=scale(types.u8, 2, int_fn=ceil),
+        length=scale(types.u8, 2, rounding=ceil),
         fmt=types.Bytes(size=3),
         align=2,
     )
@@ -242,7 +278,7 @@ def test_scale_converter_with_sized_greedy_bytes_in_mapping_roundtrips(
 def test_word_counted_greedy_bytes_roundtrip_odd_lengths(payload: bytes) -> None:
     fmt = {
         "payload": types.Sized(
-            length=scale(types.u8, 2, int_fn=ceil),
+            length=scale(types.u8, 2, rounding=ceil),
             fmt={
                 "byte_length": types.u16,
                 "data": types.Sized(
@@ -271,7 +307,7 @@ def test_word_counted_greedy_bytes_roundtrip_odd_lengths(payload: bytes) -> None
 def test_scaled_sized_bytes_with_padding_preserves_following_field() -> None:
     fmt = {
         "payload": types.Sized(
-            length=scale(types.u8, 2, int_fn=ceil),
+            length=scale(types.u8, 2, rounding=ceil),
             fmt=types.Bytes(size=3),
             align=2,
         ),

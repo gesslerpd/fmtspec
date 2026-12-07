@@ -104,6 +104,7 @@ def test_roundtrip() -> None:
         ),
     }
 
+    # Ref provides the tag; Switch maps it to the wire layout.
     obj1 = {"type": 1, "padding": b"\x02\x03", "body": {"a": 10, "b": 20}}
 
     data = encode(obj1, fmt)

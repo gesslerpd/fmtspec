@@ -1,4 +1,4 @@
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, BinaryIO, ClassVar
 
 from ..stream import read_exactly, write_all
@@ -28,10 +28,11 @@ class Literal:
     _: KW_ONLY
     strict: bool = True
 
-    @property
-    def size(self) -> int:
-        """The byte size of the literal value."""
-        return len(self.value)
+    # post-init public
+    size: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "size", len(self.value))
 
     def encode(self, stream: BinaryIO, value: Any, **_: Any) -> None:
         """Write the literal bytes to stream. Value is ignored."""

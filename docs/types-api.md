@@ -93,12 +93,12 @@ Aliases: `str_`, `str_utf8`, `str_ascii`
 
 In practice, greedy `Bytes()` and `Str()` are usually wrapped in `Sized(...)`, `TakeUntil(...)`, or an enclosing structure that already provides a boundary.
 
-### `Converter(fmt, decode_fn=None, encode_fn=None)`
+### `Converter(fmt, *, encode_fn=None, decode_fn=None)`
 
-Wrap an inner format with Python-value conversions. `decode_fn` transforms the
-decoded wire value, while `encode_fn` transforms a Python value before it is
-encoded. This can scale numeric fields or construct unit-aware values without
-changing the wire representation.
+Wrap an inner format with Python-value conversions. `encode_fn` adapts a Python
+value before it is encoded by the wrapped format; `decode_fn` adapts the decoded
+value for the caller. This can scale numeric fields or construct unit-aware
+values without changing the wire representation.
 
 ```python
 from fmtspec import decode, encode, types
@@ -112,17 +112,16 @@ celsius = types.Converter(
 assert decode(encode(21.5, celsius), celsius) == 21.5
 ```
 
-### `scale(fmt, factor, *, int_fn=None)`
+### `scale(fmt, factor, *, rounding=None)`
 
-Convert between a numeric wire value and a scaled Python value. Decoding
-multiplies by `factor`; encoding applies the inverse. The factor must be a
-positive finite integer or float.
+For a numeric format, convert between a wire value and a scaled Python value.
+Decoding multiplies by `factor`; encoding applies the inverse. The factor must
+be a positive finite number.
 
 - By default, integer wire formats round the inverse-scaled value to the
   nearest integer; floating-point wire formats preserve the fractional value.
-- Pass `round`, `floor`, or another integer conversion as `int_fn` to choose
+- Pass `round`, `floor`, or another integer conversion as `rounding` to choose
   integer quantization explicitly.
-
 For example, the default rounding quantizes degree values to the nearest `i32`:
 
 ```python
@@ -154,7 +153,7 @@ Wrap another format whose byte length is determined at runtime.
 `length` can be:
 
 - an `int` for a fixed-width field
-- a `Ref(...)` that points to a sibling length value
+- a `Ref(...)` that resolves to a sibling length
 - another type object that encodes and decodes the length header itself
 
 Other parameters:
@@ -250,21 +249,41 @@ assert decode(data, extensions_fmt) == extensions
 
 ## Dynamic and Referential Types
 
-### `Ref(key, parent=1, cast=None)`
+### `Ref(key, parent=1)`
 
 Resolve a sibling value from the active `Context`.
 
 - `key` is the sibling field name
 - `parent=1` means the current parent mapping
-- `cast` optionally transforms the resolved value before use
 
 `Ref(...)` connects array lengths, `Sized(...)`, and dispatch formats.
+It only resolves a value; use `Switch(...)` when that value selects a format.
+
+When the referenced field uses different units, scale that field so the
+referenced value matches the byte length `Sized` expects:
+
+Scale the field itself to expose the byte length in Python:
+
+```python
+from fmtspec import decode, encode, types
+
+fmt = {
+    "byte_length": types.scale(types.u8, 2),
+    "data": types.Sized(length=types.Ref("byte_length"), fmt=types.Bytes()),
+}
+
+packet = encode({"byte_length": 4, "data": b"data"}, fmt)
+assert packet == b"\x02data"
+assert decode(packet, fmt) == {"byte_length": 4, "data": b"data"}
+```
 
 ### `Switch(key, cases, default=None)`
 
 Choose a branch format based on a sibling value.
 
 Use this when an earlier field determines the layout of the current field.
+`Ref` provides the selector, while `Switch` declares the value-to-format mapping
+explicitly for both encoding and decoding.
 
 ```python
 from fmtspec import decode, encode, types
@@ -342,9 +361,12 @@ Tagged union helper for tagged `msgspec.Struct` branches.
 Important constraints:
 
 - branches in `fmt_map` must be tagged `msgspec.Struct` classes
-- `tag` may be a type that reads and writes the tag, or a `Ref(...)` to a sibling tag field
+- `tag` may be a type that reads and writes the tag, or a plain `Ref(...)` to a sibling tag field
 - decode returns the selected struct instance, not a raw dictionary
 - when `tag` is a `Ref(...)`, fmtspec can auto-populate the sibling tag field during encoding when the branch provides it
+
+The tag reference must remain plain because auto-populating a scaled reference
+would require an inverse conversion to recover the sibling's wire value.
 
 Use `TaggedUnion(...)` when you want strongly typed tagged payloads instead of raw `Switch(...)` branches.
 
